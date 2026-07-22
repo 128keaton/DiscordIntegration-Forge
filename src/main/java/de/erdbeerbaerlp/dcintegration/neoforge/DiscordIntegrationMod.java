@@ -1,14 +1,14 @@
 package de.erdbeerbaerlp.dcintegration.neoforge;
 
-import com.mojang.brigadier.StringReader;
 import com.mojang.brigadier.exceptions.CommandSyntaxException;
 import dcshadow.dev.vankka.mcdiscordreserializer.discord.DiscordSerializer;
 import dcshadow.net.kyori.adventure.text.Component;
 import dcshadow.net.kyori.adventure.text.serializer.gson.GsonComponentSerializer;
 import de.erdbeerbaerlp.dcintegration.common.DiscordIntegration;
 import de.erdbeerbaerlp.dcintegration.common.WorkThread;
+import de.erdbeerbaerlp.dcintegration.common.addon.AddonLoader;
+import de.erdbeerbaerlp.dcintegration.common.addon.DiscordAddonMeta;
 import de.erdbeerbaerlp.dcintegration.common.compat.DynmapListener;
-import de.erdbeerbaerlp.dcintegration.common.compat.LuckpermsUtils;
 import de.erdbeerbaerlp.dcintegration.common.minecraftCommands.MCSubCommand;
 import de.erdbeerbaerlp.dcintegration.common.minecraftCommands.McCommandRegistry;
 import de.erdbeerbaerlp.dcintegration.common.storage.CommandRegistry;
@@ -31,7 +31,6 @@ import net.dv8tion.jda.api.utils.messages.MessageCreateBuilder;
 import net.dv8tion.jda.api.utils.messages.MessageCreateData;
 import net.minecraft.ChatFormatting;
 import net.minecraft.commands.CommandSourceStack;
-import net.minecraft.commands.arguments.ComponentArgument;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.player.Player;
@@ -243,15 +242,15 @@ public class DiscordIntegrationMod {
                             .replace("%advName%",
                                     ChatFormatting.stripFormatting(ev.getAdvancement()
                                             .value()
-                                                .display()
-                                                .get()
+                                            .display()
+                                            .get()
                                             .getTitle()
                                             .getString()))
                             .replace("%advDesc%",
                                     ChatFormatting.stripFormatting(ev.getAdvancement()
                                                     .value()
-                                                .display()
-                                                .get()
+                                                    .display()
+                                                    .get()
                                                     .getDescription()
                                                     .getString()).replace("%advNameURL%", URLEncoder.encode(ChatFormatting.stripFormatting(ev.getAdvancement().value().display().get().getTitle().getString()), StandardCharsets.UTF_8))
                                             .replace("%advDescURL%", URLEncoder.encode(ChatFormatting.stripFormatting(ev.getAdvancement().value().display().get().getDescription().getString()), StandardCharsets.UTF_8))
@@ -308,18 +307,25 @@ public class DiscordIntegrationMod {
     @SubscribeEvent
     public void command(CommandEvent ev) {
         String command = ev.getParseResults().getReader().getString().replaceFirst(Pattern.quote("/"), "");
-        if (!Configuration.instance().commandLog.channelID.equals("0")) {
-            if (!ArrayUtils.contains(Configuration.instance().commandLog.ignoredCommands, command.split(" ")[0]))
-                INSTANCE.sendMessage(Configuration.instance().commandLog.message
-                        .replace("%sender%", ev.getParseResults().getContext().getLastChild().getSource().getTextName())
-                        .replace("%cmd%", command)
-                        .replace("%cmd-no-args%", command.split(" ")[0]), INSTANCE.getChannel(Configuration.instance().commandLog.channelID));
-        }
+
         if (INSTANCE != null) {
             final CommandSourceStack source = ev.getParseResults().getContext().getSource();
+            String name = source.getTextName();
             final Entity sourceEntity = source.getEntity();
             boolean raw = false;
-
+            if (Configuration.instance().webhook.enable && name.equals("Rcon") && Configuration.instance().webhook.useServerNameForRcon) {
+                name = Configuration.instance().webhook.serverName;
+            } else if (Configuration.instance().webhook.enable && name.equals("Server") && Configuration.instance().webhook.useServerNameForConsole) {
+                name = Configuration.instance().webhook.serverName;
+            }
+            if (!Configuration.instance().commandLog.channelID.equals("0")) {
+                if ((!Configuration.instance().commandLog.commandWhitelist && !ArrayUtils.contains(Configuration.instance().commandLog.ignoredCommands, command.split(" ")[0])) ||
+                        (Configuration.instance().commandLog.commandWhitelist && ArrayUtils.contains(Configuration.instance().commandLog.ignoredCommands, command.split(" ")[0])))
+                    INSTANCE.sendMessage(Configuration.instance().commandLog.message
+                            .replace("%sender%", name)
+                            .replace("%cmd%", command)
+                            .replace("%cmd-no-args%", command.split(" ")[0]), INSTANCE.getChannel(Configuration.instance().commandLog.channelID));
+            }
             if (((command.startsWith("say")) && Configuration.instance().messages.sendOnSayCommand) || (command.startsWith("me") && Configuration.instance().messages.sendOnMeCommand)) {
                 String msg = command.replace("say ", "");
                 if (command.startsWith("say"))
@@ -328,7 +334,7 @@ public class DiscordIntegrationMod {
                     raw = true;
                     msg = "*" + MessageUtils.escapeMarkdown(msg.replaceFirst("me ", "").trim()) + "*";
                 }
-                INSTANCE.sendMessage(source.getTextName(), sourceEntity != null ? sourceEntity.getUUID().toString() : "0000000", new DiscordMessage(null, msg, !raw), INSTANCE.getChannel(Configuration.instance().advanced.chatOutputChannelID));
+                INSTANCE.sendMessage(name, sourceEntity != null ? sourceEntity.getUUID().toString() : "0000000", new DiscordMessage(null, msg, !raw), INSTANCE.getChannel(Configuration.instance().advanced.chatOutputChannelID));
             }
 
             if (command.startsWith("tellraw ") && !Configuration.instance().messages.tellrawSelector.isBlank()) {
@@ -350,49 +356,25 @@ public class DiscordIntegrationMod {
                                 } catch (CommandSyntaxException e) {
                                     final String txt = GsonComponentSerializer.gson().serialize(mcSubCommand.execute(cmdArgs, null));
 
-                                    source.sendSuccess(() -> {
-                                        try {
-                                            return ComponentArgument.textComponent().parse(new StringReader(txt));
-                                        } catch (CommandSyntaxException ignored) {
-                                            return null;
-                                        }
-                                    }, false);
+                                    source.sendSuccess(() -> net.minecraft.network.chat.Component.Serializer.fromJson(txt, source.registryAccess()), false);
 
                                 }
                                 break;
                             case PLAYER_ONLY:
                                 try {
                                     final ServerPlayer player = source.getPlayerOrException();
-                                    if (!mcSubCommand.needsOP() && !(ModList.get().getModContainerById("dynmap").isPresent() && LuckpermsUtils.uuidHasPermission(MinecraftPermission.RUN_DISCORD_COMMAND.getAsString(), player.getUUID()))) {
+                                    if (!mcSubCommand.needsOP() && !(ModList.get().getModContainerById("dynmap").isPresent() && INSTANCE.getServerInterface().playerHasPermissions(player.getUUID(), MinecraftPermission.RUN_DISCORD_COMMAND))) {
                                         final String txt = GsonComponentSerializer.gson().serialize(mcSubCommand.execute(cmdArgs, player.getUUID()));
 
 
-                                        source.sendSuccess(() -> {
-                                            try {
-                                                return ComponentArgument.textComponent().parse(new StringReader(txt));
-                                            } catch (CommandSyntaxException ignored) {
-                                                return null;
-                                            }
-                                        }, false);
+                                        source.sendSuccess(() -> net.minecraft.network.chat.Component.Serializer.fromJson(txt, source.registryAccess()), false);
                                     } else if (source.hasPermission(4)) {
                                         final String txt = GsonComponentSerializer.gson().serialize(mcSubCommand.execute(cmdArgs, player.getUUID()));
 
-                                        source.sendSuccess(() -> {
-                                            try {
-                                                return ComponentArgument.textComponent().parse(new StringReader(txt));
-                                            } catch (CommandSyntaxException ignored) {
-                                                return null;
-                                            }
-                                        }, false);
-                                    } else if (ModList.get().getModContainerById("luckperms").isPresent() && (LuckpermsUtils.uuidHasPermission(MinecraftPermission.RUN_DISCORD_COMMAND_ADMIN.getAsString(), player.getUUID()) || LuckpermsUtils.uuidHasPermission(MinecraftPermission.ADMIN.getAsString(), player.getUUID()))) {
+                                        source.sendSuccess(() -> net.minecraft.network.chat.Component.Serializer.fromJson(txt, source.registryAccess()), false);
+                                    } else if (DiscordIntegration.INSTANCE.getServerInterface().playerHasPermissions(player.getUUID(), MinecraftPermission.RUN_DISCORD_COMMAND_ADMIN, MinecraftPermission.ADMIN)) {
                                         final String txt = GsonComponentSerializer.gson().serialize(mcSubCommand.execute(cmdArgs, player.getUUID()));
-                                        source.sendSuccess(() -> {
-                                            try {
-                                                return ComponentArgument.textComponent().parse(new StringReader(txt));
-                                            } catch (CommandSyntaxException ignored) {
-                                                return null;
-                                            }
-                                        }, false);
+                                        source.sendSuccess(() -> net.minecraft.network.chat.Component.Serializer.fromJson(txt, source.registryAccess()), false);
                                     } else {
                                         source.sendFailure(net.minecraft.network.chat.Component.nullToEmpty(Localization.instance().commands.noPermission));
                                     }
@@ -408,25 +390,13 @@ public class DiscordIntegrationMod {
                                     if (!mcSubCommand.needsOP()) {
                                         final String txt = GsonComponentSerializer.gson().serialize(mcSubCommand.execute(cmdArgs, player.getUUID()));
 
-                                        source.sendSuccess(() -> {
-                                            try {
-                                                return ComponentArgument.textComponent().parse(new StringReader(txt));
-                                            } catch (CommandSyntaxException ignored) {
-                                                return null;
-                                            }
-                                        }, false);
+                                        source.sendSuccess(() -> net.minecraft.network.chat.Component.Serializer.fromJson(txt, source.registryAccess()), false);
 
                                     } else if (source.hasPermission(4)) {
                                         final String txt = GsonComponentSerializer.gson().serialize(mcSubCommand.execute(cmdArgs, player.getUUID()));
 
 
-                                        source.sendSuccess(() -> {
-                                            try {
-                                                return ComponentArgument.textComponent().parse(new StringReader(txt));
-                                            } catch (CommandSyntaxException ignored) {
-                                                return null;
-                                            }
-                                        }, false);
+                                        source.sendSuccess(() -> net.minecraft.network.chat.Component.Serializer.fromJson(txt, source.registryAccess()), false);
 
                                     } else {
                                         source.sendFailure(net.minecraft.network.chat.Component.nullToEmpty(Localization.instance().commands.noPermission));
@@ -435,13 +405,7 @@ public class DiscordIntegrationMod {
                                 } catch (CommandSyntaxException e) {
                                     final String txt = GsonComponentSerializer.gson().serialize(mcSubCommand.execute(cmdArgs, null));
 
-                                    source.sendSuccess(() -> {
-                                        try {
-                                            return ComponentArgument.textComponent().parse(new StringReader(txt));
-                                        } catch (CommandSyntaxException ignored) {
-                                            return null;
-                                        }
-                                    }, false);
+                                    source.sendSuccess(() -> net.minecraft.network.chat.Component.Serializer.fromJson(txt, source.registryAccess()), false);
                                 }
                                 break;
                         }
@@ -452,7 +416,6 @@ public class DiscordIntegrationMod {
         }
 
     }
-
     @SubscribeEvent
     public void serverStopping(ServerStoppedEvent ev) {
         if (INSTANCE != null) {
@@ -493,18 +456,23 @@ public class DiscordIntegrationMod {
         if (LinkManager.isPlayerLinked(ev.getPlayer().getUUID()) && LinkManager.getLink(null, ev.getPlayer().getUUID()).settings.hideFromDiscord)
             return;
         final net.minecraft.network.chat.Component msg = ev.getMessage();
-        if (INSTANCE.callEvent((e) -> {
-            if (e instanceof ForgeDiscordEventHandler) {
-                return ((ForgeDiscordEventHandler) e).onMcChatMessage(ev);
-            }
-            return false;
-        })) return;
 
-        final String text = MessageUtils.escapeMarkdown(ev.getMessage().getString().replace("@everyone", "[at]everyone").replace("@here", "[at]here"));
-        final MessageEmbed embed = ForgeMessageUtils.genItemStackEmbedIfAvailable(msg);
         if (INSTANCE != null) {
+            final String text = MessageUtils.escapeMarkdown(ev.getMessage().getString().replace("@everyone", "[at]everyone").replace("@here", "[at]here"));
+            final MessageEmbed embed = ForgeMessageUtils.genItemStackEmbedIfAvailable(msg);
+            if (INSTANCE.callEvent((e) -> {
+                if (e instanceof ForgeDiscordEventHandler) {
+                    return ((ForgeDiscordEventHandler) e).onMcChatMessage(ev);
+                }
+                return false;
+            })) return;
             GuildMessageChannel channel = INSTANCE.getChannel(Configuration.instance().advanced.chatOutputChannelID);
             if (channel == null) return;
+            final String json = net.minecraft.network.chat.Component.Serializer.toJson(ev.getMessage(), ev.getPlayer().registryAccess());
+            final Component comp = GsonComponentSerializer.gson().deserialize(json);
+            if(INSTANCE.callEvent((e)->e.onMinecraftMessage(comp, ev.getPlayer().getUUID()))){
+                return;
+            }
             if (!Localization.instance().discordChatMessage.isBlank())
                 if (Configuration.instance().embedMode.enabled && Configuration.instance().embedMode.chatMessages.asEmbed) {
                     final String avatarURL = Configuration.instance().webhook.playerAvatarURL.replace("%uuid%", ev.getPlayer().getUUID().toString()).replace("%uuid_dashless%", ev.getPlayer().getUUID().toString().replace("-", "")).replace("%name%", ev.getPlayer().getName().getString()).replace("%randomUUID%", UUID.randomUUID().toString());
@@ -530,10 +498,8 @@ public class DiscordIntegrationMod {
                 } else
                     INSTANCE.sendMessage(ForgeMessageUtils.formatPlayerName(ev.getPlayer()), ev.getPlayer().getUUID().toString(), new DiscordMessage(embed, text, true), channel);
             if (!Configuration.instance().compatibility.disableParsingMentionsIngame) {
-                final String json = net.minecraft.network.chat.Component.Serializer.toJson(msg);
-                Component comp = GsonComponentSerializer.gson().deserialize(json);
                 final String editedJson = GsonComponentSerializer.gson().serialize(MessageUtils.mentionsToNames(comp, channel.getGuild()));
-                ev.setMessage(net.minecraft.network.chat.Component.Serializer.fromJson(editedJson));
+                ev.setMessage(net.minecraft.network.chat.Component.Serializer.fromJson(editedJson, ev.getPlayer().registryAccess()));
             }
         }
 
@@ -585,6 +551,10 @@ public class DiscordIntegrationMod {
         if (stopped) return; //Try to fix player leave messages after stop!
         if (Localization.instance().playerLeave.isBlank()) return;
         final Player player = ev.getEntity();
+        if (LinkManager.isPlayerLinked(player.getUUID()) && LinkManager.getLink(null, player.getUUID()).settings.hideFromDiscord) {
+            return;
+        }
+        INSTANCE.callEventC((a) -> a.onPlayerLeave(player.getUUID()));
         final String avatarURL = Configuration.instance().webhook.playerAvatarURL.replace("%uuid%", player.getUUID().toString()).replace("%uuid_dashless%", player.getUUID().toString().replace("-", "")).replace("%name%", player.getName().getString()).replace("%randomUUID%", UUID.randomUUID().toString());
         if (DiscordIntegration.INSTANCE != null && !DiscordIntegrationMod.timeouts.contains(player.getUUID())) {
             if (!Localization.instance().playerLeave.isBlank()) {
@@ -600,8 +570,8 @@ public class DiscordIntegrationMod {
                         );
                         DiscordIntegration.INSTANCE.sendMessage(new DiscordMessage(b.build()));
                     } else {
-                        EmbedBuilder b = Configuration.instance().embedMode.playerLeaveMessages.toEmbed();
-                        b = b.setAuthor(ForgeMessageUtils.formatPlayerName(player), null, avatarURL)
+                        final EmbedBuilder b = Configuration.instance().embedMode.playerLeaveMessages.toEmbed()
+                                .setAuthor(ForgeMessageUtils.formatPlayerName(player), null, avatarURL)
                                 .setDescription(Localization.instance().playerLeave.replace("%player%", ForgeMessageUtils.formatPlayerName(player)));
                         DiscordIntegration.INSTANCE.sendMessage(new DiscordMessage(b.build()));
                     }
@@ -611,8 +581,8 @@ public class DiscordIntegrationMod {
         } else if (DiscordIntegration.INSTANCE != null && DiscordIntegrationMod.timeouts.contains(player.getUUID())) {
             if (!Localization.instance().playerTimeout.isBlank()) {
                 if (Configuration.instance().embedMode.enabled && Configuration.instance().embedMode.playerLeaveMessages.asEmbed) {
-                    EmbedBuilder b = Configuration.instance().embedMode.playerLeaveMessages.toEmbed();
-                    b = b.setAuthor(ForgeMessageUtils.formatPlayerName(player), null, avatarURL)
+                    final EmbedBuilder b = Configuration.instance().embedMode.playerLeaveMessages.toEmbed()
+                            .setAuthor(ForgeMessageUtils.formatPlayerName(player), null, avatarURL)
                             .setDescription(Localization.instance().playerTimeout.replace("%player%", ForgeMessageUtils.formatPlayerName(player)));
                     DiscordIntegration.INSTANCE.sendMessage(new DiscordMessage(b.build()));
                 } else

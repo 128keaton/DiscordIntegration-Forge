@@ -4,6 +4,7 @@ import de.erdbeerbaerlp.dcintegration.neoforge.DiscordIntegrationMod;
 import net.minecraft.network.chat.Component;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.server.network.ServerGamePacketListenerImpl;
+import net.minecraft.network.DisconnectionDetails;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.Shadow;
 import org.spongepowered.asm.mixin.injection.At;
@@ -19,8 +20,8 @@ public class MixinNetHandlerPlayServer {
     public ServerPlayer player;
 
     @Inject(method = "onDisconnect", at = @At("HEAD"))
-    private void onDisconnect(final Component textComponent, CallbackInfo ci) {
-        if (textComponent.equals(Component.translatable("disconnect.timeout")))
+    private void onDisconnect(final DisconnectionDetails d, CallbackInfo ci) {
+        if (d.reason().equals(Component.translatable("disconnect.timeout")))
             DiscordIntegrationMod.timeouts.add(this.player.getUUID());
     }
 }

@@ -1,9 +1,10 @@
 {
-  "package": "de.erdbeerbaerlp.dcintegration.neoforge.mixin",
+  "package": "de.erdbeerbaerlp.dcintegration.forge.mixin",
   "minVersion": "0.8",
   "compatibilityLevel": "JAVA_11",
   "server": [
     "MixinNetHandlerPlayServer",
-    "MixinPlayerLogin"
+    "MixinPlayerLogin",
+    "ItemEnchantmentsMixin"
   ]
 }
