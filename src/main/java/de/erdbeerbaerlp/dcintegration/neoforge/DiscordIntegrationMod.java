@@ -17,6 +17,7 @@ import de.erdbeerbaerlp.dcintegration.common.storage.Localization;
 import de.erdbeerbaerlp.dcintegration.common.storage.linking.LinkManager;
 import de.erdbeerbaerlp.dcintegration.common.util.*;
 import de.erdbeerbaerlp.dcintegration.neoforge.api.ForgeDiscordEventHandler;
+import de.erdbeerbaerlp.dcintegration.neoforge.api.LinkedDiscordMessageHandler;
 import de.erdbeerbaerlp.dcintegration.neoforge.command.McCommandDiscord;
 import de.erdbeerbaerlp.dcintegration.neoforge.util.ForgeMessageUtils;
 import de.erdbeerbaerlp.dcintegration.neoforge.util.ForgeServerInterface;
@@ -110,6 +111,7 @@ public class DiscordIntegrationMod {
 
     public void serverSetup(FMLDedicatedServerSetupEvent ev) {
         INSTANCE = new DiscordIntegration(new ForgeServerInterface());
+        INSTANCE.registerEventHandler(new LinkedDiscordMessageHandler());
         try {
             //Wait a short time to allow JDA to get initialized
             LOGGER.info("Waiting for JDA to initialize to send starting message... (max 5 seconds before skipping)");

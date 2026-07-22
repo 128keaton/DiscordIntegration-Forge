@@ -4,6 +4,8 @@
 
 This mod links your server chat with a channel on your discord server.
 
+Linked Discord users can optionally be shown with their Minecraft name prefixed when they talk in the Discord chat channel, using the existing in-game `/discord link` flow.
+
 Quick setup guide: https://github.com/ErdbeerbaerLP/Discord-Chat-Integration/wiki/Quick-Setup
 
 Addon Development: https://github.com/ErdbeerbaerLP/Discord-Chat-Integration/wiki/For-Developers
